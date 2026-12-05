@@ -2,9 +2,10 @@
 
 ## What's included
 - Mobile-first daily dashboard and daily task checkmarks
-- Full-body restart phase (Mon/Wed/Fri, 2 weeks by default) that hands over automatically to the four-day upper/lower program; change its length or turn it off under Progress → Settings
+- Flexible training: the app shows the next session in line on any day and moves on only when you mark it complete, so travel days never skip a workout
+- Full-body restart phase (6 sessions by default) that hands over automatically to the Upper A → Lower A → Upper B → Lower B rotation; change its length or turn it off under Progress → Settings
 - Gym and **no-gym/no-band** substitutions for every exercise
-- Set completion tracking and adjustable 12-week start date
+- Set completion tracking, same-day undo, and adjustable 12-week start date
 - Yoga With Adriene links (Monday/Wednesday/Friday hips; Tuesday/Thursday/Saturday morning; Sunday rest)
 - Seven-day Chiang Mai vegan meal rotation, macro estimates and weekly grocery checklist
 - Progress check-ins (weight, waist, pull-ups), trend chart, JSON backup/restore
@@ -23,7 +24,7 @@ No account, backend, analytics, or external data collection. All check-ins, set 
 Calories, macros and prices are estimates, not live store listings or verified restaurant nutrition. Check tofu and soy milk labels; consult a qualified clinician for medical restrictions.
 
 ## Limitations of MVP
-No cross-device sync, push notifications, meal ingredient calculator, workout weight/reps logging, or automatic location-based food prices. The weekly plan is anchored to weekdays; changing start date changes displayed program week, not the weekday split. The restart phase is decided per calendar week (by the program week of its Monday), so the routine never changes mid-week.
+No cross-device sync, push notifications, meal ingredient calculator, workout weight/reps logging, or automatic location-based food prices. Workouts follow a fixed sequence, one session per day at most, and cannot be done out of order or back-dated. Yoga is still anchored to weekdays. Changing the start date only changes the displayed program week.
 
 ## Tests
-Serve the folder (`python3 -m http.server 8080`), then run `python3 tests/check_restart.py http://localhost:8080/` (needs Python Playwright and Chrome).
+Serve the folder (`python3 -m http.server 8080`), then run `python3 tests/check_sessions.py http://localhost:8080/` (needs Python Playwright and Chrome).
