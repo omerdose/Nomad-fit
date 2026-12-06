@@ -311,6 +311,48 @@ with sync_playwright() as p:
     train(pg)
     check("glance/train/long-names-no-sideways-scroll", overflow(pg), 0)
 
+    # --- exercise photos -------------------------------------------------------
+    NO_PHOTO = {"Pike push-ups", "Kettlebell halo (alternate directions)"}
+    seen, without, broken = set(), set(), []
+    for mode in ("gym", "home", "kb"):
+        for n in (0, 6, 7, 8, 9):
+            pg = open_app(b, state={"mode": mode, "sessions": past(n)})
+            train(pg)
+            pg.wait_for_load_state("networkidle")
+            for ex in pg.locator(".exercise").all():
+                name = ex.locator(".exname").inner_text()
+                seen.add(name)
+                img = ex.locator(".thumb img")
+                if not img.count():
+                    without.add(name)
+                elif img.evaluate("i => i.complete && i.naturalWidth") != 720:
+                    broken.append(name)
+    check("photos/exercise-texts-covered", len(seen), 67)
+    check("photos/only-known-gaps", without, NO_PHOTO)
+    check("photos/none-broken", broken, [])
+
+    pg = open_app(b, state={"mode": "home"})
+    train(pg)
+    check("photos/closed-by-default", pg.locator(".pic").count(), 0)
+    check("photos/thumb-size>=72", height(pg, ".thumb") >= 72, True)
+    pg.locator(".thumb").first.click()
+    pg.wait_for_load_state("networkidle")
+    check("photos/opens", pg.locator(".pic img").count(), 1)
+    check("photos/large-loads", pg.locator(".pic img").evaluate("i => i.complete && i.naturalWidth"), 720)
+    cap = pg.inner_text(".pic figcaption")
+    check_in("photos/similar-note", "Shown without the backpack", cap)
+    check_in("photos/credit", "Free Exercise DB", cap)
+    check("photos/open-no-sideways-scroll", overflow(pg), 0)
+    shot(pg, "photos-open.png")
+    pg.locator(".thumb").first.click()
+    check("photos/closes", pg.locator(".pic").count(), 0)
+    pg = open_app(b, state={})
+    train(pg)
+    pg.locator(".thumb").first.click()
+    check("photos/exact-match-has-no-note", "Shown" in pg.inner_text(".pic figcaption"), False)
+    pg.click('[data-nav="progress"]')
+    check("photos/credit-link", pg.locator('a[href="https://github.com/yuhonas/free-exercise-db"]').count(), 1)
+
     # --- equipment modes -------------------------------------------------
     def variants(page):
         return page.locator(".exercise .exname").all_inner_texts()
@@ -366,8 +408,23 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v7" in sw, True)
+check("cache-name", "nomad-fit-v8" in sw, True)
 check("no-console-errors", errors, [])
+
+# Every photo the app refers to is precached for offline use, and nothing else is.
+app_src = urllib.request.urlopen(URL.rstrip("/") + "/app.js").read().decode()
+pics_src = re.search(r"const pics=(\{.*?\});", app_src)
+used = {v[0] for v in json.loads(pics_src.group(1)).values()} if pics_src else set()
+cached = set(re.findall(r"'\./img/([a-z0-9-]+)\.jpg'", sw))
+check("photos/files-used", len(used), 44)
+check("photos/precached-equals-used", cached == used and bool(used), True)
+missing = []
+for name in sorted(cached):
+    try:
+        urllib.request.urlopen(URL.rstrip("/") + f"/img/{name}.jpg").read(16)
+    except Exception:
+        missing.append(name)
+check("photos/all-files-served", missing, [])
 
 # The safety rule the run plan is built on: no long run more than 10% above the previous one.
 app = urllib.request.urlopen(URL.rstrip("/") + "/app.js").read().decode()
