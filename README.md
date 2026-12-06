@@ -4,7 +4,9 @@
 - Mobile-first daily dashboard and daily task checkmarks
 - Flexible training: the app shows the next session in line on any day and moves on only when you mark it complete, so travel days never skip a workout
 - Full-body restart phase (6 sessions by default) that hands over automatically to the Upper A → Lower A → Upper B → Lower B rotation; change its length or turn it off under Progress → Settings
+- Today screen that says what to do (lift, run, both or rest) from what you ticked today and yesterday; large type and tap targets on the workout and run screens for reading mid-session
 - Run plan from 3 km to 10 km (45 runs, three a week over 15 weeks) as its own next-in-line queue beside the strength sessions; each long run is at most 10% longer than the last, then the plan holds at 10 km
+- Start and finish photos for the exercises (tap the thumbnail), bundled for offline use; sources and licence in `img/CREDITS.md`
 - Three equipment choices for every exercise: gym, **no-gym/no-band**, and a single kettlebell
 - Set completion tracking, same-day undo, and adjustable 12-week start date
 - Yoga With Adriene links (Monday/Wednesday/Friday hips; Tuesday/Thursday/Saturday morning; Sunday rest)
