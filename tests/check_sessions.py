@@ -66,11 +66,15 @@ def open_app(browser, day="2026-12-07", state=None):
 
 
 def card(page):
-    return page.inner_text(".hero h2")
+    return page.inner_text(".planrow.lift strong")
 
 
-def pill(page):
-    return page.inner_text(".hero .pill")
+def lift_state(page):
+    return page.get_attribute(".planrow.lift", "data-state")
+
+
+def headline(page):
+    return page.inner_text("h1.heading")
 
 
 def train(page):
@@ -93,9 +97,9 @@ with sync_playwright() as p:
         check(f"any-day/{name}", card(open_app(b, day, {})), "Full body")
 
     pg = open_app(b, state={})
-    check("today-fresh/pill", pill(pg), "YOUR NEXT SESSION")
+    check("today-fresh/pill", lift_state(pg), "next")
     check("today-fresh/essentials", pg.locator(".task").count(), 3)
-    check_in("today-fresh/count", "0/3", pg.inner_text(".metrics"))
+    check("today-fresh/no-metrics-row", pg.locator(".metrics").count(), 0)
     shot(pg, "today-next.png")
 
     train(pg)
@@ -111,16 +115,16 @@ with sync_playwright() as p:
     check("complete/button-exists", has_complete, True)
     if has_complete:
         pg.click("[data-complete]")
-        check_in("complete/train", "Completed today", pg.inner_text("#app"))
+        check("complete/undo-offered", pg.locator("[data-undo]").count(), 1)
         check("double-complete/no-button", pg.locator("[data-complete]").count(), 0)
         check("complete/log", len(saved_sessions(pg)), 1)
         pg.click('[data-nav="today"]')
-        check("complete/pill", pill(pg), "DONE TODAY ✓")
+        check("complete/pill", lift_state(pg), "done")
         check("complete/card", card(pg), "Full body")
-        check_in("complete/next-up", "Next up: Full body", pg.inner_text(".hero"))
+        check_in("complete/next-up", "Next: Full body", pg.inner_text(".planrow.lift"))
         shot(pg, "today-done.png")
         pg.reload(wait_until="load")
-        check("complete/after-reload", pill(pg), "DONE TODAY ✓")
+        check("complete/after-reload", lift_state(pg), "done")
         train(pg)
         check_in("complete/label-stays", "Session 1 of 6", pg.inner_text("#app"))
         pg.click("[data-undo]")
@@ -163,7 +167,7 @@ with sync_playwright() as p:
 
     pg = open_app(b, state={"sessions": [{"date": "2026-12-07", "type": "zzz"}]})
     check("bad-type/card", card(pg), "Full body")
-    check("bad-type/pill", pill(pg), "DONE TODAY ✓")
+    check("bad-type/pill", lift_state(pg), "done")
 
     pg = open_app(b, state={"sessions": past(3)})
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -177,7 +181,7 @@ with sync_playwright() as p:
     os.unlink(f.name)
     pg.click('[data-nav="today"]')
     check("old-backup/card", card(pg), "Full body")
-    check("old-backup/run-card", pg.locator(".run h3").count() and pg.inner_text(".run h3"), "2.5 km easy run")
+    check("old-backup/run-card", pg.locator(".planrow.run strong").count() and pg.inner_text(".planrow.run strong"), "2.5 km")
     train(pg)
     check_in("old-backup/label", "Session 1 of 6", pg.inner_text("#app"))
     if pg.locator("[data-complete]").count():
@@ -186,10 +190,20 @@ with sync_playwright() as p:
 
     # --- runs: a second, independent queue ---------------------------------
     def run_card(page):
-        return page.inner_text(".run h3") if page.locator(".run h3").count() else None
+        if not page.locator(".planrow.run strong").count():
+            return None
+        kind = page.inner_text(".planrow.run small").split(" · ")[0].lower()
+        return page.inner_text(".planrow.run strong") + " " + kind
 
     def run_text(page):
-        return page.inner_text(".run") if page.locator(".run").count() else ""
+        return page.inner_text(".planrow.run") if page.locator(".planrow.run").count() else ""
+
+    def run_state(page):
+        return page.get_attribute(".planrow.run", "data-state") if page.locator(".planrow.run").count() else None
+
+    def run_view(page):
+        page.click(".planrow.run")
+        return page.inner_text("#app")
 
     def saved_runs(page):
         return page.evaluate(f"(JSON.parse(localStorage.getItem('{KEY}'))||{{}}).runs||[]")
@@ -199,21 +213,22 @@ with sync_playwright() as p:
 
     pg = open_app(b, state={})
     check("run/today-card", run_card(pg), "2.5 km easy run")
-    check_in("run/today-pill", "YOUR NEXT RUN", run_text(pg))
-    check_in("run/today-label", "Run 1 of 45 · week 1 of 15", run_text(pg))
+    check("run/today-state", run_state(pg), "next")
+    check_in("run/today-label", "1 of 45", run_text(pg))
     shot(pg, "today-with-run.png")
-    has_open = pg.locator('.run [data-view="run"]').count() == 1
+    has_open = pg.locator('.planrow.run[data-view="run"]').count() == 1
     check("run/open-button", has_open, True)
     if has_open:
-        pg.click('.run [data-view="run"]')
+        pg.click('.planrow.run')
         check("run/view-active", pg.locator(".segment.view button.active").inner_text(), "Run")
         check("run/no-exercises", pg.locator(".exercise").count(), 0)
         body = pg.inner_text("#app")
-        check_in("run/train-name", "2.5 km easy run", body)
+        check("run/big-number", pg.inner_text(".bignum").replace("\n", "").replace(" ", ""), "2.5km")
+        check_in("run/train-label", "Easy run · Run 1 of 45 · week 1 of 15", body)
         check_in("run/coming-up", "Coming up: 3 km → 3 km → 2.5 km", body)
         shot(pg, "train-run.png", full=True)
         pg.click("[data-run-complete]")
-        check_in("run/completed", "Completed today", pg.inner_text("#app"))
+        check("run/undo-offered", pg.locator("[data-run-undo]").count(), 1)
         check("run/double-complete/no-button", pg.locator("[data-run-complete]").count(), 0)
         check("run/log", saved_runs(pg), [{"date": "2026-12-07", "km": 2.5}])
         check("run/sessions-untouched", len(saved_sessions(pg)), 0)
@@ -221,12 +236,12 @@ with sync_playwright() as p:
         check("run/back-to-strength", pg.locator(".exercise").count(), 7)
         check("run/strength-still-next", pg.locator("[data-complete]").count(), 1)
         pg.click('[data-nav="today"]')
-        check_in("run/done-pill", "RUN DONE TODAY ✓", run_text(pg))
-        check_in("run/next-up", "Next up: 3 km easy run", run_text(pg))
-        check("run/strength-card-unchanged", pill(pg), "YOUR NEXT SESSION")
+        check("run/done-state", run_state(pg), "done")
+        check_in("run/next-up", "Next: 3 km", run_text(pg))
+        check("run/strength-card-unchanged", lift_state(pg), "next")
         pg.reload(wait_until="load")
-        check_in("run/after-reload", "RUN DONE TODAY ✓", run_text(pg))
-        pg.click('.run [data-view="run"]')
+        check("run/after-reload", run_state(pg), "done")
+        pg.click('.planrow.run')
         pg.click("[data-run-undo]")
         check("run/undo", saved_runs(pg), [])
         check("run/undo-button-back", pg.locator("[data-run-complete]").count(), 1)
@@ -235,12 +250,70 @@ with sync_playwright() as p:
               44: "10 km long run", 45: "5 km easy run", 47: "10 km long run"}
     for n, want in ladder.items():
         check(f"run/ladder/{n}", run_card(open_app(b, state={"runs": past_runs(n)})), want)
-    check_in("run/last-label", "Run 45 of 45 · week 15 of 15", run_text(open_app(b, state={"runs": past_runs(44)})))
-    check_in("run/hold-label", "holding at 10 km", run_text(open_app(b, state={"runs": past_runs(45)})))
+    check_in("run/last-label", "Run 45 of 45 · week 15 of 15", run_view(open_app(b, state={"runs": past_runs(44)})))
+    check_in("run/hold-label", "holding at 10 km", run_view(open_app(b, state={"runs": past_runs(45)})))
+
+    # --- what to do today: lift, run, both or rest ---------------------------
+    lifted = lambda day: [{"date": day, "type": "fullBody"}]
+    ran = lambda day: [{"date": day, "km": 3}]
+    advice = [
+        ("nothing-yet", {}, "Lift day", "lift"),
+        ("lifted-yesterday", {"sessions": lifted("2026-12-06")}, "Run day", "run"),
+        ("ran-yesterday", {"runs": ran("2026-12-06")}, "Lift day", "lift"),
+        ("both-yesterday", {"sessions": lifted("2026-12-06"), "runs": ran("2026-12-06")}, "Rest day", None),
+        ("lifted-today", {"sessions": lifted("2026-12-07")}, "Lift done", None),
+        ("ran-today", {"runs": ran("2026-12-07")}, "Run done", None),
+        ("both-today", {"sessions": lifted("2026-12-07"), "runs": ran("2026-12-07")}, "All done", None),
+    ]
+    for name, st, want_head, want_pick in advice:
+        pg = open_app(b, state=st)
+        check(f"advice/{name}/headline", headline(pg), want_head)
+        picked = pg.locator(".planrow.pick")
+        check(f"advice/{name}/pick", picked.get_attribute("data-view") if picked.count() else None, want_pick)
+    check_in("advice/gap-rule", "2 hour", open_app(b, state={"runs": ran("2026-12-07")}).inner_text(".lead"))
+
+    # --- readable at a glance ------------------------------------------------
+    def px(page, sel, prop="fontSize"):
+        return float(page.locator(sel).first.evaluate(f"e => getComputedStyle(e).{prop}").replace("px", ""))
+
+    def height(page, sel):
+        return page.locator(sel).first.bounding_box()["height"]
+
+    def overflow(page):
+        return page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+    pg = open_app(b, state={})
+    check("glance/today/headline-size>=40", px(pg, "h1.heading") >= 40, True)
+    check("glance/today/row-title-size>=22", px(pg, ".planrow strong") >= 22, True)
+    check("glance/today/row-height>=80", height(pg, ".planrow") >= 80, True)
+    check("glance/today/checkbox>=28", height(pg, ".check") >= 28, True)
+    check("glance/today/smallest-text>=14", px(pg, ".task small") >= 14, True)
+    check("glance/today/no-sideways-scroll", overflow(pg), 0)
+    shot(pg, "after-today.png")
+    train(pg)
+    check("glance/train/exercise-name-size>=20", px(pg, ".exname") >= 20, True)
+    check("glance/train/set-button-height>=52", height(pg, ".setbtn") >= 52, True)
+    check("glance/train/prose-collapsed", pg.locator("details.more").count() == 1 and not pg.locator("details.more[open]").count(), True)
+    check("glance/train/no-sideways-scroll", overflow(pg), 0)
+    check("glance/train/current-is-first", pg.locator(".exercise.now .exname").all_inner_texts(), ["Goblet squat"])
+    check_in("glance/train/progress-start", "0 of 7 exercises done", pg.inner_text("#app"))
+    pg.locator(".exercise").first.locator(".setbtn").nth(0).click()
+    pg.locator(".exercise").first.locator(".setbtn").nth(1).click()
+    check("glance/train/first-marked-done", pg.locator(".exercise.done .exname").all_inner_texts(), ["Goblet squat"])
+    check("glance/train/current-moves-on", pg.locator(".exercise.now .exname").all_inner_texts(), ["Dumbbell bench press"])
+    check_in("glance/train/progress-one", "1 of 7 exercises done", pg.inner_text("#app"))
+    shot(pg, "after-train.png", full=True)
+    pg.click('[data-tview="run"]')
+    check("glance/run/number-size>=80", px(pg, ".bignum") >= 80, True)
+    check("glance/run/no-sideways-scroll", overflow(pg), 0)
+    shot(pg, "after-run.png")
+    pg = open_app(b, state={"mode": "kb", "sessions": past(8)})
+    train(pg)
+    check("glance/train/long-names-no-sideways-scroll", overflow(pg), 0)
 
     # --- equipment modes -------------------------------------------------
     def variants(page):
-        return page.locator(".exercise h3 + .sub").all_inner_texts()
+        return page.locator(".exercise .exname").all_inner_texts()
 
     pg = open_app(b, state={})
     train(pg)
@@ -267,7 +340,7 @@ with sync_playwright() as p:
         pg = open_app(b, state={"mode": mode, "sessions": past(7)})
         check(f"carry/{mode}/session", card(pg), "Lower A")
         train(pg)
-        check(f"carry/{mode}/last-slot", pg.locator(".exercise h3").last.inner_text(), "7. Loaded carry")
+        check(f"carry/{mode}/last-slot", pg.locator(".exercise .slot").last.inner_text(), "Loaded carry")
         check(f"carry/{mode}/variant", variants(pg)[-1], want)
         if mode == "gym":
             check("carry/set-buttons", pg.locator(".setbtn").count(), 16)
@@ -293,7 +366,7 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v6" in sw, True)
+check("cache-name", "nomad-fit-v7" in sw, True)
 check("no-console-errors", errors, [])
 
 # The safety rule the run plan is built on: no long run more than 10% above the previous one.
