@@ -4,7 +4,7 @@
 - Mobile-first daily dashboard and daily task checkmarks
 - Flexible training: the app shows the next session in line on any day and moves on only when you mark it complete, so travel days never skip a workout
 - Full-body restart phase (6 sessions by default) that hands over automatically to the Upper A → Lower A → Upper B → Lower B rotation; change its length or turn it off under Progress → Settings
-- Gym and **no-gym/no-band** substitutions for every exercise
+- Three equipment choices for every exercise: gym, **no-gym/no-band**, and a single kettlebell
 - Set completion tracking, same-day undo, and adjustable 12-week start date
 - Yoga With Adriene links (Monday/Wednesday/Friday hips; Tuesday/Thursday/Saturday morning; Sunday rest)
 - Seven-day Chiang Mai vegan meal rotation, macro estimates and weekly grocery checklist
