@@ -203,7 +203,25 @@ with sync_playwright() as p:
         train(pg)
         check("modes/kb-after-reload", variants(pg)[0], "Kettlebell goblet squat")
 
-    counts = {0: 7, 6: 7, 7: 6, 8: 7, 9: 6}
+    # --- farmer's walk: last exercise of Lower A only ----------------------
+    carry = {"gym": "Farmer’s walk (two heavy dumbbells or kettlebells)",
+             "home": "Farmer’s walk (two loaded bags or water jugs)",
+             "kb": "Kettlebell suitcase carry (one set per hand)"}
+    for mode, want in carry.items():
+        pg = open_app(b, state={"mode": mode, "sessions": past(7)})
+        check(f"carry/{mode}/session", card(pg), "Lower A")
+        train(pg)
+        check(f"carry/{mode}/last-slot", pg.locator(".exercise h3").last.inner_text(), "7. Loaded carry")
+        check(f"carry/{mode}/variant", variants(pg)[-1], want)
+        if mode == "gym":
+            check("carry/set-buttons", pg.locator(".setbtn").count(), 16)
+            shot(pg, "train-lower-a.png", full=True)
+    for n in (0, 6, 8, 9):
+        pg = open_app(b, state={"sessions": past(n)})
+        train(pg)
+        check(f"carry/not-in/{n}", "carry" in pg.inner_text("#app").lower(), False)
+
+    counts = {0: 7, 6: 7, 7: 7, 8: 7, 9: 6}
     for n, want in counts.items():
         pg = open_app(b, state={"mode": "kb", "sessions": past(n)})
         train(pg)
@@ -219,7 +237,7 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v4" in sw, True)
+check("cache-name", "nomad-fit-v5" in sw, True)
 check("no-console-errors", errors, [])
 
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
