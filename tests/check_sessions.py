@@ -8,6 +8,7 @@ Needs Python Playwright and Chrome (set CHROME to its path if not the default).
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.request
@@ -176,11 +177,66 @@ with sync_playwright() as p:
     os.unlink(f.name)
     pg.click('[data-nav="today"]')
     check("old-backup/card", card(pg), "Full body")
+    check("old-backup/run-card", pg.locator(".run h3").count() and pg.inner_text(".run h3"), "2.5 km easy run")
     train(pg)
     check_in("old-backup/label", "Session 1 of 6", pg.inner_text("#app"))
     if pg.locator("[data-complete]").count():
         pg.click("[data-complete]")
     check("old-backup/complete", len(saved_sessions(pg)), 1)
+
+    # --- runs: a second, independent queue ---------------------------------
+    def run_card(page):
+        return page.inner_text(".run h3") if page.locator(".run h3").count() else None
+
+    def run_text(page):
+        return page.inner_text(".run") if page.locator(".run").count() else ""
+
+    def saved_runs(page):
+        return page.evaluate(f"(JSON.parse(localStorage.getItem('{KEY}'))||{{}}).runs||[]")
+
+    def past_runs(n):
+        return [{"date": f"2026-10-{i % 28 + 1:02d}", "km": 3} for i in range(n)]
+
+    pg = open_app(b, state={})
+    check("run/today-card", run_card(pg), "2.5 km easy run")
+    check_in("run/today-pill", "YOUR NEXT RUN", run_text(pg))
+    check_in("run/today-label", "Run 1 of 45 · week 1 of 15", run_text(pg))
+    shot(pg, "today-with-run.png")
+    has_open = pg.locator('.run [data-view="run"]').count() == 1
+    check("run/open-button", has_open, True)
+    if has_open:
+        pg.click('.run [data-view="run"]')
+        check("run/view-active", pg.locator(".segment.view button.active").inner_text(), "Run")
+        check("run/no-exercises", pg.locator(".exercise").count(), 0)
+        body = pg.inner_text("#app")
+        check_in("run/train-name", "2.5 km easy run", body)
+        check_in("run/coming-up", "Coming up: 3 km → 3 km → 2.5 km", body)
+        shot(pg, "train-run.png", full=True)
+        pg.click("[data-run-complete]")
+        check_in("run/completed", "Completed today", pg.inner_text("#app"))
+        check("run/double-complete/no-button", pg.locator("[data-run-complete]").count(), 0)
+        check("run/log", saved_runs(pg), [{"date": "2026-12-07", "km": 2.5}])
+        check("run/sessions-untouched", len(saved_sessions(pg)), 0)
+        pg.click('[data-tview="lift"]')
+        check("run/back-to-strength", pg.locator(".exercise").count(), 7)
+        check("run/strength-still-next", pg.locator("[data-complete]").count(), 1)
+        pg.click('[data-nav="today"]')
+        check_in("run/done-pill", "RUN DONE TODAY ✓", run_text(pg))
+        check_in("run/next-up", "Next up: 3 km easy run", run_text(pg))
+        check("run/strength-card-unchanged", pill(pg), "YOUR NEXT SESSION")
+        pg.reload(wait_until="load")
+        check_in("run/after-reload", "RUN DONE TODAY ✓", run_text(pg))
+        pg.click('.run [data-view="run"]')
+        pg.click("[data-run-undo]")
+        check("run/undo", saved_runs(pg), [])
+        check("run/undo-button-back", pg.locator("[data-run-complete]").count(), 1)
+
+    ladder = {2: "3 km long run", 5: "3.3 km long run", 20: "5 km long run", 21: "3.5 km easy run",
+              44: "10 km long run", 45: "5 km easy run", 47: "10 km long run"}
+    for n, want in ladder.items():
+        check(f"run/ladder/{n}", run_card(open_app(b, state={"runs": past_runs(n)})), want)
+    check_in("run/last-label", "Run 45 of 45 · week 15 of 15", run_text(open_app(b, state={"runs": past_runs(44)})))
+    check_in("run/hold-label", "holding at 10 km", run_text(open_app(b, state={"runs": past_runs(45)})))
 
     # --- equipment modes -------------------------------------------------
     def variants(page):
@@ -188,7 +244,7 @@ with sync_playwright() as p:
 
     pg = open_app(b, state={})
     train(pg)
-    check("modes/buttons", pg.locator(".segment button").all_inner_texts(), ["Gym", "No gym", "Kettlebell"])
+    check("modes/buttons", pg.locator(".segment.modes button").all_inner_texts(), ["Gym", "No gym", "Kettlebell"])
     check("modes/gym-first", variants(pg)[0], "Goblet squat")
     pg.click('[data-mode="home"]')
     check("modes/home-first", variants(pg)[0], "Backpack squat")
@@ -197,7 +253,7 @@ with sync_playwright() as p:
     if has_kb:
         pg.click('[data-mode="kb"]')
         check("modes/kb-first", variants(pg)[0], "Kettlebell goblet squat")
-        check("modes/kb-active", pg.locator(".segment button.active").inner_text(), "Kettlebell")
+        check("modes/kb-active", pg.locator(".segment.modes button.active").inner_text(), "Kettlebell")
         shot(pg, "train-kettlebell.png", full=True)
         pg.reload(wait_until="load")
         train(pg)
@@ -237,8 +293,18 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v5" in sw, True)
+check("cache-name", "nomad-fit-v6" in sw, True)
 check("no-console-errors", errors, [])
+
+# The safety rule the run plan is built on: no long run more than 10% above the previous one.
+app = urllib.request.urlopen(URL.rstrip("/") + "/app.js").read().decode()
+m = re.search(r"const runPlan=(\[\[.*?\]\]);", app)
+plan = json.loads(m.group(1)) if m else []
+longs = [w[2] for w in plan]
+check("run/plan-weeks", len(plan), 15)
+check("run/plan-longs", longs, [3, 3.3, 3.6, 3.9, 4.2, 4.6, 5, 5.5, 6, 6.6, 7.2, 7.9, 8.6, 9.4, 10])
+check("run/long-steps-over-10pct", [y for x, y in zip(longs, longs[1:]) if y > x * 1.1 + 1e-9], [])
+check("run/weeks-where-long-is-not-longest", [w for w in plan if max(w) != w[2]], [])
 
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)
