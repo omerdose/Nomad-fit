@@ -353,6 +353,102 @@ with sync_playwright() as p:
     pg.click('[data-nav="progress"]')
     check("photos/credit-link", pg.locator('a[href="https://github.com/yuhonas/free-exercise-db"]').count(), 1)
 
+    # --- food log --------------------------------------------------------------
+    def food(page):
+        page.click('[data-nav="food"]')
+
+    def totals(page):
+        return page.inner_text("h1.heading").replace("\n", " "), page.inner_text(".meter .mval").replace("\n", " ")
+
+    def suggestions(page):
+        return page.locator("#sugg .sugg:not(.own) strong").all_inner_texts()
+
+    def saved_food(page, day="2026-12-07"):
+        return page.evaluate(f"((JSON.parse(localStorage.getItem('{KEY}'))||{{}}).food||{{}})['{day}']||[]")
+
+    ZERO = ("0 / 150 g protein", "0 / 2,200 kcal")
+    ONI = "Onigiri, plain or pickled plum"
+    pg = open_app(b, state={})
+    food(pg)
+    check("food/start-totals", totals(pg), ZERO)
+    check("food/plan-kept", pg.locator(".meal").count(), 4)
+    check("food/grocery-kept", pg.locator("[data-grocery]").count(), 9)
+    check("food/location-kept", pg.locator("#region").count(), 1)
+    check("food/no-suggestions-yet", suggestions(pg), [])
+    pg.fill("#foodsearch", "onig")
+    check_in("food/suggests-onigiri", ONI, suggestions(pg))
+    check("food/typing-keeps-focus", pg.evaluate("document.activeElement.id + '|' + document.activeElement.value"), "foodsearch|onig")
+    for q, want in [("edamame 7eleven", "Edamame in pods, small bag"), ("smoothie protein", "Vegan protein smoothie"),
+                    ("peanuts small", "Peanuts, small bag"), ("SOY milk", "Soy milk, unsweetened"), ("rice ball", ONI)]:
+        pg.fill("#foodsearch", q)
+        got = suggestions(pg)
+        check(f"food/search/{q}", got[0] if got else None, want)
+    pg.fill("#foodsearch", "onig")
+    check("glance/food/search-height>=52", height(pg, "#foodsearch") >= 52, True)
+    check("glance/food/suggestion-height>=56", height(pg, "#sugg .sugg") >= 56, True)
+    check("glance/food/no-sideways-scroll-typing", overflow(pg), 0)
+    shot(pg, "food-search.png")
+    pg.locator("#sugg .sugg", has_text=ONI).click()
+    check("food/added-row", pg.locator(".logrow strong").all_inner_texts(), [ONI])
+    check("food/added-totals", totals(pg), ("3 / 150 g protein", "180 / 2,200 kcal"))
+    check("food/search-cleared", pg.input_value("#foodsearch"), "")
+    check("food/saved", saved_food(pg), [{"n": ONI, "s": "1 piece", "k": 180, "p": 3, "q": 1}])
+    check("food/recent-offered", suggestions(pg), [ONI])
+    pg.click("[data-inc]")
+    check("food/plus", totals(pg), ("6 / 150 g protein", "360 / 2,200 kcal"))
+    pg.locator("#sugg .sugg").first.click()
+    check("food/recent-adds-to-same-row", (pg.locator(".logrow").count(), saved_food(pg)[0]["q"]), (1, 3))
+    check("glance/food/qty-button>=48", height(pg, ".qbtn") >= 48, True)
+    pg.click("[data-dec]")
+    pg.click("[data-dec]")
+    check("food/minus", totals(pg), ("3 / 150 g protein", "180 / 2,200 kcal"))
+    pg.click("[data-dec]")
+    check("food/minus-removes", (pg.locator(".logrow").count(), totals(pg)), (0, ZERO))
+
+    pg.check('[data-check="meal0"]')
+    check("food/plan-meal-counts", totals(pg), ("39 / 150 g protein", "540 / 2,200 kcal"))
+    pg.click('[data-nav="today"]')
+    check("food/today-row", pg.inner_text(".planrow.food strong"), "39 / 150 g")
+    check("food/today-oats-is-the-same-tick", pg.is_checked('[data-check="meal0"]'), True)
+    pg.click(".planrow.food")
+    check("food/today-row-opens-food", pg.locator("#foodsearch").count(), 1)
+    pg.click('[data-mealday="1"]')
+    check("food/other-day-empty", totals(pg), ZERO)
+    pg.click('[data-mealday="5"]')
+    pg.check('[data-check="meal2"]')
+    check("food/restaurant-dinner-not-counted", totals(pg), ZERO)
+    pg.click('[data-mealday="0"]')
+    for q in ("edamame 7eleven", "peanuts small", "smoothie protein"):
+        pg.fill("#foodsearch", q)
+        pg.locator("#sugg .sugg").first.click()
+    check("food/day-total", totals(pg), ("90 / 150 g protein", "1,155 / 2,200 kcal"))
+    check("glance/food/no-sideways-scroll-log", overflow(pg), 0)
+    check("glance/food/number-size>=40", px(pg, "h1.heading") >= 40, True)
+    shot(pg, "food-log.png")
+
+    pg = open_app(b, state={})
+    food(pg)
+    pg.fill("#foodsearch", "zzbar")
+    check("food/own/no-match", suggestions(pg), [])
+    pg.click("[data-own]")
+    check("food/own/name-prefilled", pg.input_value("#ff-n"), "zzbar")
+    pg.fill("#ff-s", "1 bar")
+    pg.fill("#ff-k", "200")
+    pg.fill("#ff-p", "20")
+    pg.click('#foodform button[type="submit"]')
+    check("food/own/logged", totals(pg), ("20 / 150 g protein", "200 / 2,200 kcal"))
+    pg.reload(wait_until="load")
+    food(pg)
+    pg.fill("#foodsearch", "zzb")
+    check("food/own/suggested-after-reload", suggestions(pg), ["zzbar"])
+    check_in("food/own/tagged", "yours", pg.inner_text("#sugg"))
+    pg.fill("#foodsearch", "")
+    pg.click("details.myfoods summary")
+    pg.click("[data-delfood]")
+    pg.fill("#foodsearch", "zzb")
+    check("food/own/removed-from-suggestions", suggestions(pg), [])
+    check("food/own/log-kept", totals(pg)[0], "20 / 150 g protein")
+
     # --- equipment modes -------------------------------------------------
     def variants(page):
         return page.locator(".exercise .exname").all_inner_texts()
@@ -408,7 +504,7 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v8" in sw, True)
+check("cache-name", "nomad-fit-v9" in sw, True)
 check("no-console-errors", errors, [])
 
 # Every photo the app refers to is precached for offline use, and nothing else is.
@@ -425,6 +521,13 @@ for name in sorted(cached):
     except Exception:
         missing.append(name)
 check("photos/all-files-served", missing, [])
+
+# Built-in food list: enough entries, unique names, and no row claiming more protein than its calories allow.
+foods_src = re.search(r"const foods=(\[\[.*?\]\]);", app_src)
+db = json.loads(foods_src.group(1)) if foods_src else []
+check("food/db-size>=95", len(db) >= 95, True)
+check("food/db-unique-names", len({f[0] for f in db}), len(db))
+check("food/db-bad-rows", [f[0] for f in db if not (f[0] and f[1] and f[2] > 0 and f[3] >= 0 and f[3] * 4 <= f[2] * 1.1)], [])
 
 # The safety rule the run plan is built on: no long run more than 10% above the previous one.
 app = urllib.request.urlopen(URL.rstrip("/") + "/app.js").read().decode()
