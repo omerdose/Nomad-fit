@@ -65,6 +65,21 @@ function parseItems(text) {
   return { items, note: String(data.note || '').trim().slice(0, 160) };
 }
 
+// What a 429 from Gemini says about the quota: is it the daily one, how large is it, how long to wait.
+function quotaInfo(data) {
+  const details = (data && data.error && Array.isArray(data.error.details)) ? data.error.details : [];
+  const violations = details.flatMap((d) => (d && Array.isArray(d.violations) ? d.violations : []));
+  const perDay = violations.find((v) => /PerDay/i.test(String((v && v.quotaId) || '')));
+  const retryText = (details.find((d) => d && typeof d.retryDelay === 'string') || {}).retryDelay;
+  const seconds = Math.ceil(parseFloat(retryText));
+  const limit = perDay ? Math.round(Number(perDay.quotaValue)) : NaN;
+  return {
+    daily: violations.length ? Boolean(perDay) : true, // no detail given: assume the daily quota
+    limit: limit > 0 ? limit : null,
+    retry: seconds > 0 ? seconds : null,
+  };
+}
+
 function askGemini(model, key, image, withOutputSettings) {
   const body = { contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: image } }, { text: PROMPT }] }] };
   if (withOutputSettings) body.generationConfig = { responseMimeType: 'application/json', temperature: 0.2 };
@@ -102,6 +117,7 @@ module.exports = async (req, res) => {
 
   const models = process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : DEFAULT_MODELS;
   let failure = 502;
+  const quotas = [];
   for (const model of models) {
     let reply;
     try {
@@ -112,7 +128,17 @@ module.exports = async (req, res) => {
       failure = 502;
       continue;
     }
-    if (reply.status === 429) { failure = 429; continue; } // out of free quota on this model
+    if (reply.status === 429) { // out of free quota on this model
+      failure = 429;
+      let info;
+      try {
+        info = quotaInfo(await reply.json());
+      } catch {
+        info = quotaInfo(null);
+      }
+      quotas.push(info);
+      continue;
+    }
     if (reply.status === 404) { failure = 502; continue; } // model name no longer exists
     if (!reply.ok) { failure = 502; break; }
     let data;
@@ -127,5 +153,14 @@ module.exports = async (req, res) => {
     if (!result) { failure = 502; break; }
     return res.status(200).json(result);
   }
-  return res.status(failure).json({ error: failure === 429 ? 'quota' : 'upstream' });
+  if (failure !== 429) return res.status(failure).json({ error: 'upstream' });
+  const daily = quotas.some((q) => q.daily);
+  const limits = quotas.filter((q) => q.daily && q.limit).map((q) => q.limit);
+  const waits = quotas.map((q) => q.retry).filter(Boolean);
+  return res.status(429).json({
+    error: 'quota',
+    daily,
+    limit: daily && limits.length ? limits.reduce((a, b) => a + b, 0) : null,
+    retry: waits.length ? Math.min(...waits) : null,
+  });
 };

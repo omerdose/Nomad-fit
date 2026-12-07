@@ -42,6 +42,8 @@ The rest of the app is static and works without this. To turn the photo button o
 3. Redeploy, then open `/api/recognize` in a browser: it should show `"configured": true`.
 4. In the app, take a photo on the Food tab and enter the passcode once when asked. It is kept on the device, outside backups.
 
+The Food tab shows how many scans are left today and when the count resets (midnight Pacific time, when Google resets daily quotas). The count is kept on the device; set your real limit under Progress → Settings.
+
 `api/recognize.js` passes the photo to Gemini and returns the answer. It stores and logs nothing. Google handles the photo under the Gemini API terms for your tier. Results are estimates.
 
 Unit check for the function: `node tests/check_recognize.js`.

@@ -514,7 +514,7 @@ with sync_playwright() as p:
     check("photo/retries-with-passcode", (len(sent), sent[1].get("passcode"), sent[1].get("image") == sent[0].get("image")), (2, "open-sesame", True))
     check("photo/passcode-remembered", pg.evaluate("localStorage.getItem('nomadfit-photo-pass')"), "open-sesame")
 
-    for name, resp, want in [("limit", (429, {"error": "quota"}), "limit"), ("not-set-up", (503, {"error": "not_configured"}), "set up"),
+    for name, resp, want in [("limit", (429, {"error": "quota"}), "used up"), ("not-set-up", (503, {"error": "not_configured"}), "set up"),
                              ("server-error", (502, {"error": "upstream"}), "search"), ("offline", (None, None), "connection"),
                              ("nothing-found", (200, {"items": [], "note": ""}), "No food")]:
         pg, sent = photo_app([resp])
@@ -523,7 +523,110 @@ with sync_playwright() as p:
         pg.wait_for_selector("#photoarea [role=alert]")
         check_in(f"photo/message/{name}", want, photo_text(pg))
         check(f"photo/message/{name}/search-still-works", pg.locator("#foodsearch").count(), 1)
+
+    # --- scans left today ------------------------------------------------------
+    # The test clock is 12:00 in Bangkok = 21:00 the previous evening in California, where Google's daily quota resets.
+    def scan_line(page):
+        return page.inner_text(".scanleft").strip()
+
+    pg, sent = photo_app([(200, FOUND)])
+    check("scans/start", scan_line(pg), "20 of 20 scans left · resets in 3 h 0 min")
+    pg.evaluate("localStorage.setItem('nomadfit-photo-pass', 'x')")
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("[data-ppick]")
+    check("scans/after-one", scan_line(pg), "19 of 20 scans left · resets in 3 h 0 min")
+    pg.reload(wait_until="load")
+    food(pg)
+    check("scans/survives-reload", scan_line(pg), "19 of 20 scans left · resets in 3 h 0 min")
+
+    pg, sent = photo_app([(401, {"error": "passcode"})])
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("#passform")
+    pg.click("[data-photoclose]")
+    check("scans/refused-request-not-counted", scan_line(pg), "20 of 20 scans left · resets in 3 h 0 min")
+
+    pg, sent = photo_app([(429, {"error": "quota", "daily": True, "limit": 15, "retry": None})])
+    pg.evaluate("localStorage.setItem('nomadfit-photo-pass', 'x')")
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("#photoarea [role=alert]")
+    check("scans/limit-learned-from-google", scan_line(pg), "0 of 15 scans left · resets in 3 h 0 min")
+    check_in("scans/limit-message-says-when", "3 h 0 min", photo_text(pg))
+
+    pg, sent = photo_app([(429, {"error": "quota", "daily": False, "limit": None, "retry": 40})])
+    pg.evaluate("localStorage.setItem('nomadfit-photo-pass', 'x')")
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("#photoarea [role=alert]")
+    check_in("scans/per-minute-message", "40 seconds", photo_text(pg))
+    check("scans/per-minute-keeps-daily-count", scan_line(pg), "19 of 20 scans left · resets in 3 h 0 min")
+
+    pg = open_app(b, state={})
+    pg.evaluate("""localStorage.setItem('nomadfit-scans', JSON.stringify({day: '2026-12-01', used: 9, limit: 30}))""")
+    food(pg)
+    check("scans/new-day-resets-count-keeps-limit", scan_line(pg), "30 of 30 scans left · resets in 3 h 0 min")
+    pg.click('[data-nav="progress"]')
+    pg.fill("#scanlimit", "50")
+    pg.locator("#scanlimit").dispatch_event("change")
+    food(pg)
+    check("scans/limit-setting", scan_line(pg), "50 of 50 scans left · resets in 3 h 0 min")
+
     os.unlink(imgf.name)
+
+    # --- removing a logged food ------------------------------------------------
+    pg = open_app(b, state={})
+    food(pg)
+    pg.fill("#foodsearch", "onig")
+    pg.locator("#sugg .sugg").first.click()
+    check("remove/bin-at-one", (pg.locator("[data-dec] svg").count(), pg.get_attribute("[data-dec]", "aria-label")), (1, f"Remove {ONI}"))
+    pg.click("[data-inc]")
+    check("remove/minus-above-one", (pg.locator("[data-dec] svg").count(), pg.inner_text("[data-dec]").strip(), pg.get_attribute("[data-dec]", "aria-label")), (0, "−", f"One less {ONI}"))
+    pg.click("[data-dec]")
+    shot(pg, "food-remove.png")
+    pg.click("[data-dec]")
+    check("remove/removes", (pg.locator(".logrow").count(), totals(pg)), (0, ZERO))
+
+    # --- icons on the scan and search controls ---------------------------------
+    check("icons/scan-button", pg.locator(".photobtn svg").count(), 1)
+    check("icons/search-field", pg.locator(".searchwrap svg").count(), 1)
+    check("icons/scans-left", pg.locator(".scanleft svg").count(), 1)
+    check_in("icons/scan-button-label", "Scan", pg.inner_text(".photobtn"))
+    pg.fill("#foodsearch", "zz")
+    check("icons/own-food", pg.locator("[data-own] svg").count(), 1)
+
+    # --- coming up ---------------------------------------------------------------
+    def coming(page):
+        return [" | ".join(x.strip() for x in r.split("\n") if x.strip()) for r in page.locator(".uprow").all_inner_texts()]
+
+    WEEK = ["Tue 8 | Run | 2.5 km easy run", "Wed 9 | Lift | Full body", "Thu 10 | Run | 3 km easy run",
+            "Fri 11 | Lift | Full body", "Sat 12 | Run | 3 km long run", "Sun 13 | Rest | Day off"]
+    pg = open_app(b, state={})
+    check("upcoming/fresh", coming(pg), WEEK)
+    check_in("upcoming/explains", "shifts", pg.inner_text(".upnote"))
+    shot(pg, "today-v11.png", full=True)
+    check("upcoming/after-lifting-today", coming(open_app(b, state={"sessions": lifted("2026-12-07")})), WEEK)
+    check("upcoming/after-running-today", coming(open_app(b, state={"runs": ran("2026-12-07")}))[:3],
+          ["Tue 8 | Lift | Full body", "Wed 9 | Run | 3 km easy run", "Thu 10 | Lift | Full body"])
+    check("upcoming/into-the-split", coming(open_app(b, state={"sessions": past(5)}))[:4],
+          ["Tue 8 | Run | 2.5 km easy run", "Wed 9 | Lift | Upper A", "Thu 10 | Run | 3 km easy run", "Fri 11 | Lift | Lower A"])
+    six = {"sessions": [{"date": f"2026-12-0{i}", "type": "fullBody"} for i in range(1, 7)]}
+    pg = open_app(b, state=six)
+    check("advice/six-days-in-a-row/headline", headline(pg), "Rest day")
+    check("advice/six-days-in-a-row/pick", pg.locator(".planrow.pick").count(), 0)
+
+    # --- breathing room ----------------------------------------------------------
+    pg = open_app(b, state={})
+    check("space/page-side-padding>=22", px(pg, "#app", "paddingLeft") >= 22, True)
+    check("space/section-gap>=36", px(pg, ".section", "marginTop") >= 36, True)
+    check("space/card-padding>=22", px(pg, ".card", "paddingLeft") >= 22, True)
+    check("space/plan-row-gap>=14", px(pg, ".plan", "rowGap") >= 14, True)
+    check("space/today-no-sideways-scroll", overflow(pg), 0)
+    train(pg)
+    check("space/exercise-padding>=24", px(pg, ".exercise:not(.now)", "paddingTop") >= 24, True)
+    check("space/current-exercise-fills-card", pg.evaluate("(() => { const c = document.querySelector('.exercise.now').getBoundingClientRect(), k = document.querySelector('.exercise.now').parentElement.getBoundingClientRect(); return Math.round(c.left - k.left) + ',' + Math.round(k.right - c.right) })()"), "1,1")
+    check("space/train-no-sideways-scroll", overflow(pg), 0)
+    shot(pg, "train-v11.png")
+    food(pg)
+    check("space/food-no-sideways-scroll", overflow(pg), 0)
+    shot(pg, "food-v11.png", full=True)
 
     # --- equipment modes -------------------------------------------------
     def variants(page):
@@ -580,7 +683,7 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v10" in sw, True)
+check("cache-name", "nomad-fit-v11" in sw, True)
 check("no-console-errors", errors, [])
 
 # Every photo the app refers to is precached for offline use, and nothing else is.

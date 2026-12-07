@@ -102,6 +102,21 @@ async function check(name, fn) {
     const r = await call('POST', { image: IMG, passcode: PASS });
     assert.equal(r.code, 429); assert.equal(calls.length, 2);
   });
+  await check('quota error passes on the daily limit and wait time Google reports', async () => {
+    const quota = (id, value, delay) => gemini({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [
+      { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: id, quotaValue: String(value) }] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay }] } }, 429);
+    responder = (url) => url.includes('3.6') ? quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', 20, '3600s') : quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', 15, '1800.5s');
+    let r = await call('POST', { image: IMG, passcode: PASS });
+    assert.equal(r.code, 429);
+    assert.deepEqual(r.body, { error: 'quota', daily: true, limit: 35, retry: 1801 });
+    responder = () => quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', 5, '40s');
+    r = await call('POST', { image: IMG, passcode: PASS });
+    assert.deepEqual(r.body, { error: 'quota', daily: false, limit: null, retry: 40 });
+    responder = () => gemini({}, 429);
+    r = await call('POST', { image: IMG, passcode: PASS });
+    assert.deepEqual(r.body, { error: 'quota', daily: true, limit: null, retry: null });
+  });
   await check('unknown model falls back to the next one', async () => {
     reset(); responder = (url) => url.includes('gemini-3.6-flash') ? gemini({}, 404) : answer('{"items":[{"name":"Banana","serving":"1 medium","kcal":105,"protein":1}]}');
     const r = await call('POST', { image: IMG, passcode: PASS });
