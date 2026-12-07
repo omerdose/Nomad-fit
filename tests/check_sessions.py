@@ -6,6 +6,7 @@ Usage:
 
 Needs Python Playwright and Chrome (set CHROME to its path if not the default).
 """
+import base64
 import json
 import os
 import re
@@ -53,7 +54,9 @@ def open_app(browser, day="2026-12-07", state=None):
     )
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    # The browser logs every failed request; the mocked photo service fails on purpose in some cases.
+    page.on("console", lambda m: errors.append(m.text)
+            if m.type == "error" and "/api/recognize" not in (m.location or {}).get("url", "") else None)
     page.on("dialog", lambda d: d.accept())
     page.clock.install(time=f"{day}T12:00:00+07:00")
     if state is not None:
@@ -449,6 +452,79 @@ with sync_playwright() as p:
     check("food/own/removed-from-suggestions", suggestions(pg), [])
     check("food/own/log-kept", totals(pg)[0], "20 / 150 g protein")
 
+    # --- photo recognition (server mocked) -------------------------------------
+    PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    with tempfile.NamedTemporaryFile("wb", suffix=".png", delete=False) as imgf:
+        imgf.write(PNG)
+    FOUND = {"items": [{"name": "Onigiri, salmon", "serving": "1 piece", "kcal": 190, "protein": 6},
+                       {"name": "<b>Green tea</b>", "serving": "500 ml bottle", "kcal": 0, "protein": 0}],
+             "note": "Portion judged from the wrapper."}
+
+    def photo_app(responses):
+        """Open the Food tab with /api/recognize answered from `responses` (status, body) in order."""
+        page = open_app(b, state={})
+        sent = []
+
+        def handle(route):
+            sent.append(json.loads(route.request.post_data))
+            status, body = responses[min(len(sent), len(responses)) - 1]
+            if status is None:
+                route.abort()
+            else:
+                route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+        page.route("**/api/recognize", handle)
+        food(page)
+        return page, sent
+
+    def photo_text(page):
+        return page.inner_text("#photoarea")
+
+    pg, sent = photo_app([(200, FOUND)])
+    check("photo/button-exists", pg.locator("#photofile").count(), 1)
+    check("glance/photo/button-height>=52", height(pg, ".photobtn") >= 52, True)
+    pg.evaluate("localStorage.setItem('nomadfit-photo-pass', 'open-sesame')")
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("[data-ppick]")
+    check("photo/one-request", len(sent), 1)
+    check("photo/sends-passcode", sent[0].get("passcode"), "open-sesame")
+    check("photo/sends-jpeg", base64.b64decode(sent[0].get("image", ""))[:3], b"\xff\xd8\xff")
+    check("photo/results", pg.locator("[data-ppick] strong").all_inner_texts(), ["Onigiri, salmon", "<b>Green tea</b>"])
+    check_in("photo/estimate-label", "Estimates", photo_text(pg))
+    check_in("photo/note", "Portion judged from the wrapper.", photo_text(pg))
+    check("photo/markup-not-injected", pg.locator("#photoarea b").count(), 0)
+    shot(pg, "photo-results.png")
+    pg.locator("[data-ppick]").first.click()
+    check("photo/adds-to-log", pg.locator(".logrow strong").all_inner_texts(), ["Onigiri, salmon"])
+    check("photo/totals", totals(pg), ("6 / 150 g protein", "190 / 2,200 kcal"))
+    check("photo/other-result-stays", pg.locator("[data-ppick] strong").all_inner_texts(), ["<b>Green tea</b>"])
+    pg.click("[data-photoclose]")
+    check("photo/done-clears", photo_text(pg).strip(), "")
+    stored = pg.evaluate("Object.keys(localStorage).map(k => localStorage.getItem(k)).join('|')")
+    check("photo/image-not-stored", sent[0]["image"][:40] in stored or "data:image" in stored, False)
+    check("photo/passcode-not-in-backup-data", "open-sesame" in pg.evaluate(f"localStorage.getItem('{KEY}')"), False)
+
+    pg, sent = photo_app([(401, {"error": "passcode"}), (200, FOUND)])
+    pg.set_input_files("#photofile", imgf.name)
+    pg.wait_for_selector("#passform")
+    check("photo/asks-for-passcode", sent[0].get("passcode"), "")
+    pg.fill("#pp", "open-sesame")
+    pg.click('#passform button[type="submit"]')
+    pg.wait_for_selector("[data-ppick]")
+    check("photo/retries-with-passcode", (len(sent), sent[1].get("passcode"), sent[1].get("image") == sent[0].get("image")), (2, "open-sesame", True))
+    check("photo/passcode-remembered", pg.evaluate("localStorage.getItem('nomadfit-photo-pass')"), "open-sesame")
+
+    for name, resp, want in [("limit", (429, {"error": "quota"}), "limit"), ("not-set-up", (503, {"error": "not_configured"}), "set up"),
+                             ("server-error", (502, {"error": "upstream"}), "search"), ("offline", (None, None), "connection"),
+                             ("nothing-found", (200, {"items": [], "note": ""}), "No food")]:
+        pg, sent = photo_app([resp])
+        pg.evaluate("localStorage.setItem('nomadfit-photo-pass', 'x')")
+        pg.set_input_files("#photofile", imgf.name)
+        pg.wait_for_selector("#photoarea [role=alert]")
+        check_in(f"photo/message/{name}", want, photo_text(pg))
+        check(f"photo/message/{name}/search-still-works", pg.locator("#foodsearch").count(), 1)
+    os.unlink(imgf.name)
+
     # --- equipment modes -------------------------------------------------
     def variants(page):
         return page.locator(".exercise .exname").all_inner_texts()
@@ -504,7 +580,7 @@ with sync_playwright() as p:
     b.close()
 
 sw = urllib.request.urlopen(URL.rstrip("/") + "/sw.js").read().decode()
-check("cache-name", "nomad-fit-v9" in sw, True)
+check("cache-name", "nomad-fit-v10" in sw, True)
 check("no-console-errors", errors, [])
 
 # Every photo the app refers to is precached for offline use, and nothing else is.
